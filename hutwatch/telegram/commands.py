@@ -1068,14 +1068,15 @@ class CommandHandlers:
             )
             return
 
-        from ..heating import fetch_heating, format_heating
+        from ..heating import fetch_heating, format_heating, site_sensors_from_remote
 
         data = await fetch_heating(self._config.heating_url)
         if data is None:
             await update.effective_message.reply_text(t("tg_heating_unavailable"))
             return
         await update.effective_message.reply_text(
-            format_heating(data, datetime.now().astimezone()), parse_mode="Markdown"
+            format_heating(data, datetime.now().astimezone(), site_sensors_from_remote(self._remote)),
+            parse_mode="Markdown",
         )
 
     async def help(
@@ -1185,13 +1186,15 @@ class CommandHandlers:
         if not self._config.heating_url:
             text = t("tg_heating_not_configured")
         else:
-            from ..heating import fetch_heating, format_heating
+            from ..heating import fetch_heating, format_heating, site_sensors_from_remote
 
             data = await fetch_heating(self._config.heating_url)
             if data is None:
                 text = t("tg_heating_unavailable")
             else:
-                text = format_heating(data, datetime.now().astimezone())
+                text = format_heating(
+                    data, datetime.now().astimezone(), site_sensors_from_remote(self._remote)
+                )
         keyboard = [
             [
                 InlineKeyboardButton(t("tg_menu_btn_refresh"), callback_data="heating"),

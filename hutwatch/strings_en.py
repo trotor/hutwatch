@@ -149,6 +149,7 @@ STRINGS: dict = {
     "tg_heating_stale": " ⏳",
     "tg_heating_others": "*Other sensors*",
     "tg_heating_other": "▫️ {name} {temp:.1f}°",
+    "tg_heating_site": "🏠 *{name}*",
     "tg_heating_not_configured": "❌ Heating not configured (heating\\_url)",
     "tg_heating_unavailable": "❌ Heating status unavailable",
 

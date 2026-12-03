@@ -147,6 +147,7 @@ STRINGS: dict = {
     "tg_heating_stale": " ⏳",
     "tg_heating_others": "*Muut mittarit*",
     "tg_heating_other": "▫️ {name} {temp:.1f}°",
+    "tg_heating_site": "🏠 *{name}*",
     "tg_heating_not_configured": "❌ Lämmitystä ei ole määritetty (heating\\_url)",
     "tg_heating_unavailable": "❌ Lämmityksen tila ei ole saatavilla",
 

@@ -64,8 +64,14 @@ def _local(iso: str) -> datetime:
     return datetime.fromisoformat(iso).astimezone()
 
 
-def format_heating(data: dict, now: datetime) -> str:
-    """Telegram message (Markdown) for one heating status; `now` is timezone-aware."""
+def format_heating(data: dict, now: datetime, site_sensors: Optional[dict] = None) -> str:
+    """Telegram message (Markdown) for one heating status; `now` is timezone-aware.
+
+    Rooms whose `settings.site` is set (another place, e.g. a cabin) are listed after the home
+    rooms in a section per site. `site_sensors` maps a site name to (name, temp, stale, mac)
+    tuples of that site's remote sensors, shown in the same section and left out of the home
+    list (the controller may hear them through a proxy at that site).
+    """
     lines = [t("tg_heating_header", time=now.astimezone().strftime("%H:%M"))]
 
     real = [p for p in data.get("prices", []) if not p.get("forecast")]
@@ -93,23 +99,21 @@ def format_heating(data: dict, now: datetime) -> str:
         lines.append("⚠️ " + _md(alert.get("text", "")))
 
     rooms = sorted(data.get("rooms", []), key=lambda r: r["settings"]["name"])
-    by_room, others = _sensors_by_room(sensors.get("sensors") or [], rooms)
+    home = [r for r in rooms if not r["settings"].get("site")]
+    sites: dict = {}
+    for r in rooms:
+        if r["settings"].get("site"):
+            sites.setdefault(r["settings"]["site"], []).append(r)
+    by_room, others = _sensors_by_room(sensors.get("sensors") or [], home)
+    remote_macs = {
+        mac.lower() for items in (site_sensors or {}).values() for *_, mac in items if mac
+    }
+    others = [s for s in others if _mac_of(s) not in remote_macs]
 
     lines.append("")
-    for room in rooms:
-        rt = (room.get("state") or {}).get("realtime") or {}
+    for room in home:
         room_name = room["settings"]["name"]
-        name = _md(room_name)
-        if rt.get("room_temp") is None and rt.get("floor_temp") is None:
-            line = t("tg_heating_room_no_data", name=name)
-        else:
-            line = t(
-                "tg_heating_room",
-                icon="🔥" if rt.get("relay_on") else "▫️",
-                name=name,
-                room=rt.get("room_temp") if rt.get("room_temp") is not None else float("nan"),
-                floor=rt.get("floor_temp") if rt.get("floor_temp") is not None else float("nan"),
-            )
+        line = _room_line(room)
         for s in by_room.get(room["settings"]["mac"], []):
             label = t("tg_heating_sensor_own") if s.get("name") == room_name else _md(s.get("name") or "")
             line += t("tg_heating_sensor", name=label, temp=s["latest"]["temp_c"]) + _stale(s)
@@ -121,7 +125,50 @@ def format_heating(data: dict, now: datetime) -> str:
         for s in sorted(others, key=lambda s: s.get("name") or ""):
             lines.append(t("tg_heating_other", name=_md(s.get("name") or s.get("id", "")),
                            temp=s["latest"]["temp_c"]) + _stale(s))
+
+    for site in sorted(sites):
+        lines.append("")
+        lines.append(t("tg_heating_site", name=_md(site)))
+        for room in sites[site]:
+            lines.append(_room_line(room))
+        for name, temp, stale, _mac in sorted((site_sensors or {}).get(site, [])):
+            lines.append(t("tg_heating_other", name=_md(name), temp=temp)
+                         + (t("tg_heating_stale") if stale else ""))
     return "\n".join(lines)
+
+
+def _room_line(room: dict) -> str:
+    rt = (room.get("state") or {}).get("realtime") or {}
+    name = _md(room["settings"]["name"])
+    if rt.get("room_temp") is None and rt.get("floor_temp") is None:
+        return t("tg_heating_room_no_data", name=name)
+    return t(
+        "tg_heating_room",
+        icon="🔥" if rt.get("relay_on") else "▫️",
+        name=name,
+        room=rt.get("room_temp") if rt.get("room_temp") is not None else float("nan"),
+        floor=rt.get("floor_temp") if rt.get("floor_temp") is not None else float("nan"),
+    )
+
+
+def site_sensors_from_remote(remote, stale_after_s: int = 3600) -> dict:
+    """{site name: [(sensor name, temp, stale, mac)]} from a RemotePoller-like object (may be None)."""
+    out: dict = {}
+    if remote is None:
+        return out
+    for site, data in remote.get_all_site_data().items():
+        for s in data.sensors:
+            if s.temperature is None:
+                continue
+            stale = (not data.online) or s.age_seconds is None or s.age_seconds > stale_after_s
+            out.setdefault(site, []).append((s.name, s.temperature, stale, s.mac))
+    return out
+
+
+def _mac_of(sensor: dict) -> str:
+    """MAC of a controller sensor id like 'ruuvi:aa:bb:...' (lowercase; '' when none)."""
+    sid = sensor.get("id") or ""
+    return sid.split(":", 1)[1].lower() if ":" in sid else ""
 
 
 def _stale(sensor: dict) -> str:
