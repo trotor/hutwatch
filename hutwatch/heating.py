@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 
 SLOT = timedelta(minutes=15)
 TIMEOUT_S = 5
+LOST_AFTER = timedelta(hours=3)  # last read older than this = thermostat not answering
 
 
 async def _get(session: aiohttp.ClientSession, url: str):
@@ -98,6 +99,7 @@ def format_heating(data: dict, now: datetime, site_sensors: Optional[dict] = Non
     for alert in data.get("alerts", []):
         lines.append("⚠️ " + _md(alert.get("text", "")))
 
+    lost = _lost_macs(data.get("alerts", []))
     rooms = sorted(data.get("rooms", []), key=lambda r: r["settings"]["name"])
     home = [r for r in rooms if not r["settings"].get("site")]
     sites: dict = {}
@@ -113,11 +115,11 @@ def format_heating(data: dict, now: datetime, site_sensors: Optional[dict] = Non
     lines.append("")
     for room in home:
         room_name = room["settings"]["name"]
-        line = _room_line(room)
+        extra = ""
         for s in by_room.get(room["settings"]["mac"], []):
             label = t("tg_heating_sensor_own") if s.get("name") == room_name else _md(s.get("name") or "")
-            line += t("tg_heating_sensor", name=label, temp=s["latest"]["temp_c"]) + _stale(s)
-        lines.append(line)
+            extra += t("tg_heating_sensor", name=label, temp=s["latest"]["temp_c"]) + _stale(s)
+        lines.append(_room_line(room, now, lost, extra))
 
     if others:
         lines.append("")
@@ -130,25 +132,55 @@ def format_heating(data: dict, now: datetime, site_sensors: Optional[dict] = Non
         lines.append("")
         lines.append(t("tg_heating_site", name=_md(site)))
         for room in sites[site]:
-            lines.append(_room_line(room))
+            lines.append(_room_line(room, now, lost))
         for name, temp, stale, _mac in sorted((site_sensors or {}).get(site, [])):
             lines.append(t("tg_heating_other", name=_md(name), temp=temp)
                          + (t("tg_heating_stale") if stale else ""))
     return "\n".join(lines)
 
 
-def _room_line(room: dict) -> str:
-    rt = (room.get("state") or {}).get("realtime") or {}
+def _room_line(room: dict, now: datetime, lost: set, extra: str = "") -> str:
+    """One room: icon, temperatures, `extra` (its sensors), then a no-contact note if any."""
+    state = room.get("state") or {}
+    rt = state.get("realtime") or {}
     name = _md(room["settings"]["name"])
+    no_contact = _no_contact(room, state, now, lost)
     if rt.get("room_temp") is None and rt.get("floor_temp") is None:
-        return t("tg_heating_room_no_data", name=name)
+        return t("tg_heating_room_no_data", name=name) + extra + no_contact
+    if no_contact:
+        icon = "📵"
+    else:
+        icon = "🔥" if rt.get("relay_on") else "▫️"
     return t(
         "tg_heating_room",
-        icon="🔥" if rt.get("relay_on") else "▫️",
+        icon=icon,
         name=name,
         room=rt.get("room_temp") if rt.get("room_temp") is not None else float("nan"),
         floor=rt.get("floor_temp") if rt.get("floor_temp") is not None else float("nan"),
-    )
+    ) + extra + no_contact
+
+
+def _lost_macs(alerts: list) -> set:
+    """Thermostat MACs that the controller reports as not answering (alert kind 'room:<mac>', key 'devices')."""
+    return {
+        a["kind"][len("room:"):].lower()
+        for a in alerts
+        if str(a.get("kind", "")).startswith("room:") and a.get("key") == "devices"
+    }
+
+
+def _no_contact(room: dict, state: dict, now: datetime, lost: set) -> str:
+    """' · no contact <age>' when the thermostat is not answering, else ''."""
+    at = state.get("at")
+    age = (now - _local(at)) if at else None
+    flagged = room["settings"].get("mac", "").lower() in lost
+    if not flagged and (age is None or age < LOST_AFTER):
+        return ""
+    if age is None:
+        return t("tg_heating_lost", age="?")
+    hours = int(age.total_seconds() // 3600)
+    text = f"{hours} h" if hours >= 1 else f"{max(1, int(age.total_seconds() // 60))} min"
+    return t("tg_heating_lost", age=text)
 
 
 def site_sensors_from_remote(remote, stale_after_s: int = 3600) -> dict:
