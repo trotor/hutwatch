@@ -97,7 +97,9 @@ def format_heating(data: dict, now: datetime, site_sensors: Optional[dict] = Non
         lines.append("🚗 " + _md(car["text"]))
 
     for alert in data.get("alerts", []):
-        lines.append("⚠️ " + _md(alert.get("text", "")))
+        icon = "🧖 " if _is_cut(alert) else "⚠️ "
+        lines.append(icon + _md(alert.get("text", "")))
+    cut = any(_is_cut(a) for a in data.get("alerts", []))
 
     lost = _lost_macs(data.get("alerts", []))
     rooms = sorted(data.get("rooms", []), key=lambda r: r["settings"]["name"])
@@ -119,7 +121,7 @@ def format_heating(data: dict, now: datetime, site_sensors: Optional[dict] = Non
         for s in by_room.get(room["settings"]["mac"], []):
             label = t("tg_heating_sensor_own") if s.get("name") == room_name else _md(s.get("name") or "")
             extra += t("tg_heating_sensor", name=label, temp=s["latest"]["temp_c"]) + _stale(s)
-        lines.append(_room_line(room, now, lost, extra))
+        lines.append(_room_line(room, now, lost, extra, cut))
 
     if others:
         lines.append("")
@@ -139,16 +141,20 @@ def format_heating(data: dict, now: datetime, site_sensors: Optional[dict] = Non
     return "\n".join(lines)
 
 
-def _room_line(room: dict, now: datetime, lost: set, extra: str = "") -> str:
-    """One room: icon, temperatures, `extra` (its sensors), then a no-contact note if any."""
+def _room_line(room: dict, now: datetime, lost: set, extra: str = "", cut: bool = False) -> str:
+    """One room: icon, temperatures, `extra` (its sensors), then a no-contact note if any.
+    `cut`: the controller reports all thermostats without power (an expected state, shown once
+    on top), so no per-room no-contact note and no stale heating flame."""
     state = room.get("state") or {}
     rt = state.get("realtime") or {}
     name = _md(room["settings"]["name"])
-    no_contact = _no_contact(room, state, now, lost)
+    no_contact = "" if cut else _no_contact(room, state, now, lost)
     if rt.get("room_temp") is None and rt.get("floor_temp") is None:
         return t("tg_heating_room_no_data", name=name) + extra + no_contact
     if no_contact:
         icon = "📵"
+    elif cut:
+        icon = "▫️"
     else:
         icon = "🔥" if rt.get("relay_on") else "▫️"
     return t(
@@ -158,6 +164,11 @@ def _room_line(room: dict, now: datetime, lost: set, extra: str = "") -> str:
         room=rt.get("room_temp") if rt.get("room_temp") is not None else float("nan"),
         floor=rt.get("floor_temp") if rt.get("floor_temp") is not None else float("nan"),
     ) + extra + no_contact
+
+
+def _is_cut(alert: dict) -> bool:
+    """The controller's 'all thermostats without power' state (kind 'cut:...', key 'devices')."""
+    return str(alert.get("kind", "")).startswith("cut:") and alert.get("key") == "devices"
 
 
 def _lost_macs(alerts: list) -> set:
