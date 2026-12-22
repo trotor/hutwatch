@@ -386,6 +386,7 @@ STRINGS: dict = {
     "alert_battery_recovery": "🔋 *{name}*: Battery back to normal ({value})",
     "alert_silent": "🔇 *{name}*: No reading for {value} (limit {threshold})",
     "alert_silent_reminder": "🔇 *{name}*: Still quiet, {value} since last reading — reminder",
+    "alert_delayed": "{text}\n🕐 Raised {time}, delivery was delayed",
     "alert_silent_recovery": "🔊 *{name}*: Device is responding again",
     "alert_auto_marker": "auto",
     "alert_battery_indicator": "🪫",

@@ -44,6 +44,7 @@ Run them all with the `/lint` skill, or manually:
 ./venv/bin/python scripts/check_i18n.py                          # fi/en string keys match
 ./venv/bin/python scripts/check_version_sync.py                  # __init__.py == pyproject.toml
 ./venv/bin/python -c "from hutwatch.app import HutWatchApp"       # imports cleanly
+./venv/bin/python scripts/check_alert_delivery.py                # alerts survive an outage (needs [telegram])
 ./venv/bin/python -m hutwatch --demo                             # smoke-test the TUI
 ```
 
@@ -227,6 +228,9 @@ and last-seen times, and `HutWatchApp._format_alert()` turns each event into a m
   for those instead.
 - **Reminders.** `alerts.REMINDING_TYPES` re-notify every `remind_days` while the condition
   holds, driven by `last_triggered`. Temperature alerts do not repeat.
+- **Delivery.** Telegram notifications go through `outbox.AlertOutbox`: each is stored in the
+  `settings` table (`alert_outbox`) before sending and retried every minute until delivered, also
+  over a restart. Rules change state only once, so never send an alert past the outbox.
 - **Guards.** Battery checks are skipped below `cold_grace_temp` (coin-cell voltage sags in
   frost); silence checks wait `SILENCE_GRACE_SECONDS` after startup.
 

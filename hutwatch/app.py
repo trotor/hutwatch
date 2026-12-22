@@ -11,6 +11,7 @@ from typing import Optional
 
 from .aggregator import Aggregator
 from .alerts import AlertManager
+from .outbox import AlertOutbox
 from .api import ApiServer, build_status_payload
 from .ble.scanner import BleScanner
 from .ble.sensor_store import SensorStore
@@ -68,6 +69,8 @@ class HutWatchApp:
         self._shutdown_event: Optional[asyncio.Event] = None
         self._scanner_task: Optional[asyncio.Task] = None
         self._bot_task: Optional[asyncio.Task] = None
+        self._outbox: Optional[AlertOutbox] = None
+        self._outbox_task: Optional[asyncio.Task] = None
 
     async def start(self) -> None:
         """Start all components."""
@@ -163,6 +166,7 @@ class HutWatchApp:
                 self._config, self._store, self._db, self._weather,
                 remote=self._remote, alert_manager=self._alert_manager,
             )
+            self._outbox = AlertOutbox(self._db, self._bot.send_message)
         elif _local_mode and self._config.telegram:
             logger.info("Local mode active, skipping Telegram bot")
         elif self._config.telegram and not _HAS_TELEGRAM:
@@ -185,6 +189,9 @@ class HutWatchApp:
             self._bot_task = asyncio.create_task(
                 self._bot.run_with_restart(),
                 name="telegram_bot",
+            )
+            self._outbox_task = asyncio.create_task(
+                self._outbox.run(), name="alert_outbox",
             )
             # Wait briefly for bot to start before sending message
             await asyncio.sleep(2)
@@ -223,6 +230,14 @@ class HutWatchApp:
                 pass
 
         # Cancel background tasks
+        if self._outbox_task:
+            self._outbox_task.cancel()
+            try:
+                await self._outbox_task
+            except asyncio.CancelledError:
+                pass
+            self._outbox_task = None
+
         if self._bot_task:
             self._bot_task.cancel()
             try:
@@ -327,11 +342,8 @@ class HutWatchApp:
                 age = t("common_no_data")
             text = t("tg_peer_offline", name=name, age=age)
 
-        if self._bot:
-            try:
-                await self._bot.send_message(text)
-            except Exception as e:
-                logger.error("Failed to send peer alert to Telegram: %s", e)
+        if self._outbox:
+            await self._outbox.deliver(text)
 
         logger.info("Peer alert: %s", text)
 
@@ -340,12 +352,9 @@ class HutWatchApp:
         for event in events:
             text = self._format_alert(event)
 
-            # Send to Telegram
-            if self._bot:
-                try:
-                    await self._bot.send_message(text)
-                except Exception as e:
-                    logger.error("Failed to send alert to Telegram: %s", e)
+            # Send to Telegram (queued until delivered)
+            if self._outbox:
+                await self._outbox.deliver(text)
 
             # Send to TUI
             if self._tui:

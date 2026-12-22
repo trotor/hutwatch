@@ -384,6 +384,7 @@ STRINGS: dict = {
     "alert_battery_recovery": "🔋 *{name}*: Paristo taas kunnossa ({value})",
     "alert_silent": "🔇 *{name}*: Ei vastannut {value} (raja {threshold})",
     "alert_silent_reminder": "🔇 *{name}*: Edelleen hiljaa, {value} viimeisestä lukemasta — muistutus",
+    "alert_delayed": "{text}\n🕐 Tapahtui {time}, viesti viivästyi",
     "alert_silent_recovery": "🔊 *{name}*: Laite vastaa taas",
     "alert_auto_marker": "auto",
     "alert_battery_indicator": "🪫",

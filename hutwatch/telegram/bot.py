@@ -6,6 +6,7 @@ import logging
 from typing import TYPE_CHECKING, Optional
 
 from telegram import Update
+from telegram.error import BadRequest
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -121,20 +122,32 @@ class TelegramBot:
             self._app = None
             logger.info("Telegram bot stopped")
 
-    async def send_message(self, text: str, parse_mode: str = "Markdown") -> None:
-        """Send a message to the configured chat."""
+    async def send_message(self, text: str, parse_mode: str = "Markdown") -> bool:
+        """Send a message to the configured chat.
+
+        Returns False when sending the same message again later could succeed.
+        A message Telegram rejects is retried once without formatting (a device
+        name can break the Markdown); if that is rejected too, it is given up.
+        """
         if not self._app:
             logger.warning("Bot not running, cannot send message")
-            return
+            return False
 
+        chat_id = self._tg_config.chat_id
         try:
-            await self._app.bot.send_message(
-                chat_id=self._tg_config.chat_id,
-                text=text,
-                parse_mode=parse_mode,
-            )
+            try:
+                await self._app.bot.send_message(
+                    chat_id=chat_id, text=text, parse_mode=parse_mode,
+                )
+            except BadRequest as e:
+                logger.warning("Message rejected, sending as plain text: %s", e)
+                await self._app.bot.send_message(chat_id=chat_id, text=text)
+        except BadRequest as e:
+            logger.error("Message rejected, giving up: %s", e)
         except Exception as e:
             logger.error("Failed to send message: %s", e)
+            return False
+        return True
 
     async def run_with_restart(
         self,
